@@ -36,6 +36,7 @@ Use only the included benign text and source exercises until the VM environment 
 - docs/WORKFLOW.md — intake, analysis and reporting procedure
 - reports/TEMPLATE.md — reusable report structure
 - ROADMAP.md — release scope and implementation milestones
+- docs/EU_ENGINEERING_BASELINE.md — European regulatory applicability caveats and engineering controls
 
 ## Workstation and VM plan
 

@@ -2,9 +2,11 @@
 """Offline static triage. Reads bytes only; never loads or executes a sample."""
 import argparse
 import collections
+import errno
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import stat
@@ -12,6 +14,8 @@ import stat
 DEFAULT_MAX = 64 * 1024 * 1024
 MAX_STRINGS = 200
 MAX_STRING_LENGTH = 240
+READ_CHUNK = 1024 * 1024
+
 
 def entropy(data):
     if not data:
@@ -19,6 +23,7 @@ def entropy(data):
     total = len(data)
     return -sum((n / total) * math.log2(n / total)
                 for n in collections.Counter(data).values())
+
 
 def coarse_type(data):
     if data.startswith(b"\x7fELF"):
@@ -30,6 +35,7 @@ def coarse_type(data):
     if data.startswith(b"%PDF-"):
         return "PDF signature"
     return "Unknown"
+
 
 def summarize(data, name="sample"):
     strings = []
@@ -54,22 +60,58 @@ def summarize(data, name="sample"):
         "limits": "Signatures, strings and entropy do not establish maliciousness.",
     }
 
-def analyze_file(path, max_bytes=DEFAULT_MAX):
-    if max_bytes < 1:
-        raise ValueError("max_bytes must be positive")
+
+def _read_stable_regular_file(path, max_bytes):
+    """Open without following symlinks; refuse special, oversized or changing files."""
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
+        raise ValueError("max_bytes must be a positive integer")
     path = Path(path)
-    if path.is_symlink():
-        raise ValueError("Symbolic links are not accepted")
-    with path.open("rb") as handle:
-        metadata = __import__("os").fstat(handle.fileno())
-        if not stat.S_ISREG(metadata.st_mode):
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError("Symbolic links are not accepted") from None
+        raise
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
             raise ValueError("Input must be a regular file")
-        if metadata.st_size > max_bytes:
+        if before.st_size > max_bytes:
             raise ValueError("Sample exceeds byte limit")
-        data = handle.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError("Sample grew beyond byte limit while reading")
-    return summarize(data, path.name)
+
+        chunks = []
+        total = 0
+        while total <= max_bytes:
+            chunk = os.read(descriptor, min(READ_CHUNK, max_bytes + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+
+        after = os.fstat(descriptor)
+        before_identity = (
+            before.st_dev, before.st_ino, before.st_size,
+            before.st_mtime_ns, before.st_ctime_ns,
+        )
+        after_identity = (
+            after.st_dev, after.st_ino, after.st_size,
+            after.st_mtime_ns, after.st_ctime_ns,
+        )
+        if total > max_bytes:
+            raise ValueError("Sample grew beyond byte limit while reading")
+        if before_identity != after_identity or total != before.st_size:
+            raise ValueError("Sample changed while it was being read")
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def analyze_file(path, max_bytes=DEFAULT_MAX):
+    data = _read_stable_regular_file(path, max_bytes)
+    return summarize(data, Path(path).name)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -89,6 +131,7 @@ def main():
             print(result, end="")
     except (OSError, ValueError) as exc:
         parser.exit(2, "Triage failed: " + ascii(str(exc)) + "\n")
+
 
 if __name__ == "__main__":
     main()

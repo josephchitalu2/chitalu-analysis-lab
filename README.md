@@ -17,7 +17,13 @@ python3 tools/triage.py training/hello.txt
 Compare your output with the [sample report](reports/benign-triage-example.json).
 The [first exercise](docs/TRIAGE.md) explains each field and how to save a report.
 
-The triage tool calculates SHA-256, Shannon entropy, a coarse file signature and bounded ASCII strings. Results are observations, not a malware verdict. Entropy and a file signature do not establish whether a file is malicious. JSON output escapes non-ASCII and control characters.
+The triage tool calculates SHA-256, Shannon entropy, a coarse file signature
+and bounded ASCII strings. Results are observations, not a malware verdict.
+Entropy and a file signature do not establish whether a file is malicious.
+Input is opened as a regular file without following symbolic links; FIFOs and
+other special files are rejected without blocking. The tool checks file identity,
+size and timestamps before and after its bounded read to detect concurrent
+changes. JSON output escapes non-ASCII and control characters.
 
 Use only the included benign text and source exercises until the VM environment in [docs/LAB_ARCHITECTURE.md](docs/LAB_ARCHITECTURE.md) has been configured and reviewed.
 
@@ -30,6 +36,7 @@ Use only the included benign text and source exercises until the VM environment 
 - docs/WORKFLOW.md — intake, analysis and reporting procedure
 - reports/TEMPLATE.md — reusable report structure
 - ROADMAP.md — release scope and implementation milestones
+- docs/EU_ENGINEERING_BASELINE.md — European regulatory applicability caveats and engineering controls
 
 ## Workstation and VM plan
 

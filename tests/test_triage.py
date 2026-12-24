@@ -51,7 +51,7 @@ class TriageTests(unittest.TestCase):
             self.assertEqual(result["size_bytes"], path.stat().st_size)
             self.assertEqual(path.read_bytes(), b"#!/bin/sh\nnot a script to run\n")
 
-    def test_symlink_rejected(self):
+    def test_symlink_rejected_without_following_target(self):
         with tempfile.TemporaryDirectory() as directory:
             original = Path(directory) / "a.txt"
             original.write_text("hello")
@@ -60,8 +60,37 @@ class TriageTests(unittest.TestCase):
                 link.symlink_to(original)
             except OSError:
                 self.skipTest("symlinks unavailable")
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "Symbolic links"):
                 triage.analyze_file(link)
+
+    def test_fifo_is_rejected_without_blocking(self):
+        import os
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("named pipes are unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            fifo = Path(directory) / "sample.fifo"
+            os.mkfifo(fifo)
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                triage.analyze_file(fifo)
+
+    def test_file_mutation_during_read_is_rejected(self):
+        from unittest.mock import patch
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "changing.bin"
+            path.write_bytes(b"A" * 100)
+            real_read = os.read
+            changed = False
+            def mutate_after_first_read(fd, size):
+                nonlocal changed
+                data = real_read(fd, size)
+                if not changed:
+                    changed = True
+                    path.write_bytes(b"B" * 100)
+                return data
+            with patch.object(triage.os, "read", side_effect=mutate_after_first_read):
+                with self.assertRaisesRegex(ValueError, "changed while it was being read"):
+                    triage.analyze_file(path)
 
 if __name__ == "__main__":
     unittest.main()
